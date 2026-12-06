@@ -2,6 +2,7 @@
 // Keep Telegram credentials and the administrator ID in Worker secrets.
 // Bind a Cloudflare KV namespace named APP_DATA for saved settings and requests.
 
+const CUSTOMER_BOT_USERNAME = 'Karey3_bot';
 const MAX_PHOTO_BYTES = 1_400_000;
 const MAX_MESSAGE = 3500;
 const MAX_CONFIG_BYTES = 40_000;
@@ -41,6 +42,55 @@ function json(env, status, payload) {
       ...cors(env)
     }
   });
+}
+
+const PHOTO_DATA_URL = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/;
+let webhookReady = null;
+
+async function webhookSecret(token) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`kary-mo-webhook:${token}`));
+  return toHex(digest).slice(0, 32);
+}
+
+async function ensureCustomerWebhook(env, request) {
+  if (webhookReady) return webhookReady;
+  const secret = await webhookSecret(env.TELEGRAM_BOT_TOKEN);
+  const url = `${new URL(request.url).origin}/api/telegram/webhook`;
+  webhookReady = fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      url,
+      secret_token: secret,
+      allowed_updates: ['message'],
+      drop_pending_updates: false
+    })
+  }).then(async (response) => {
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) webhookReady = null;
+    return Boolean(data.ok);
+  }).catch(() => {
+    webhookReady = null;
+    return false;
+  });
+  return webhookReady;
+}
+
+async function sendOfferPhoto(env, chatId, dataUrl, caption) {
+  const match = String(dataUrl).match(PHOTO_DATA_URL);
+  if (!match) throw new Error('صورة الإعلان غير صالحة.');
+  const bytes = Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0));
+  if (bytes.length > MAX_PHOTO_BYTES) throw new Error('صورة الإعلان كبيرة.');
+  const form = new FormData();
+  const text = String(caption || '').slice(0, MAX_MESSAGE);
+  const useCaption = text.length <= 1024;
+  form.set('chat_id', String(chatId));
+  form.set('caption', useCaption ? text : '🏰 عرض قلعة');
+  form.set('photo', new Blob([bytes], { type: `image/${match[1]}` }), `kary-mo-ad.${match[1] === 'jpeg' ? 'jpg' : 'png'}`);
+  await telegram(env.TELEGRAM_BOT_TOKEN, 'sendPhoto', form);
+  if (!useCaption) {
+    await telegram(env.TELEGRAM_BOT_TOKEN, 'sendMessage', JSON.stringify({ chat_id: chatId, text }));
+  }
 }
 
 async function telegram(token, method, body) {
@@ -226,27 +276,67 @@ async function handleTelegramOrder(request, env) {
   const message = typeof body?.message === 'string' ? body.message.trim() : '';
   if (!message || message.length > MAX_MESSAGE) return json(env, 400, { error: 'بيانات الإعلان فارغة أو أطول من المسموح.' });
 
-  const match = typeof body?.photo === 'string'
-    ? body.photo.match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/)
-    : null;
-  if (!match) return json(env, 400, { error: 'صورة الإعلان غير صالحة. أعد المحاولة.' });
-  const bytes = Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0));
-  if (bytes.length > MAX_PHOTO_BYTES) return json(env, 400, { error: 'صورة الإعلان كبيرة. أعد المحاولة.' });
+  if (!PHOTO_DATA_URL.test(body?.photo || '')) return json(env, 400, { error: 'صورة الإعلان غير صالحة. أعد المحاولة.' });
 
   try {
-    const form = new FormData();
-    const useCaption = message.length <= 1024;
-    form.set('chat_id', env.TELEGRAM_CHAT_ID);
-    form.set('caption', useCaption ? message : '🏰 إعلان جديد — بيع قلعة');
-    form.set('photo', new Blob([bytes], { type: `image/${match[1]}` }), `kary-mo-ad.${match[1] === 'jpeg' ? 'jpg' : 'png'}`);
-    await telegram(env.TELEGRAM_BOT_TOKEN, 'sendPhoto', form);
-    if (!useCaption) {
-      await telegram(env.TELEGRAM_BOT_TOKEN, 'sendMessage', JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: message }));
-    }
+    await sendOfferPhoto(env, env.TELEGRAM_CHAT_ID, body.photo, message);
   } catch (error) {
     return json(env, 502, { error: error.message });
   }
-  return json(env, 200, { ok: true });
+
+  let customerBotUrl = '';
+  if (env.APP_DATA) {
+    const token = toHex(crypto.getRandomValues(new Uint8Array(16)));
+    await env.APP_DATA.put(`customer-order:${token}`, JSON.stringify({
+      photo: body.photo,
+      caption: message
+    }), { expirationTtl: 48 * 60 * 60 });
+    customerBotUrl = `https://t.me/${CUSTOMER_BOT_USERNAME}?start=${token}`;
+    await ensureCustomerWebhook(env, request);
+  }
+  return json(env, 200, { ok: true, customerBotUrl });
+}
+
+async function handleTelegramWebhook(request, env) {
+  if (request.method !== 'POST') return new Response('ok');
+  if (!env.TELEGRAM_BOT_TOKEN) return new Response('ok');
+  const expected = await webhookSecret(env.TELEGRAM_BOT_TOKEN);
+  const received = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '';
+  if (!safeEqual(received, expected)) return new Response('forbidden', { status: 403 });
+
+  let update;
+  try {
+    update = await request.json();
+  } catch {
+    return new Response('ok');
+  }
+  const message = update.message;
+  const chatId = message?.chat?.id;
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  if (!chatId || message.chat.type !== 'private') return new Response('ok');
+
+  const claim = text.match(/^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_]{16,64}))?$/);
+  if (!claim) return new Response('ok');
+  const token = claim[1] || '';
+  const key = token ? `customer-order:${token}` : '';
+  const order = key && env.APP_DATA ? await env.APP_DATA.get(key, 'json') : null;
+  try {
+    if (!order) {
+      await telegram(env.TELEGRAM_BOT_TOKEN, 'sendMessage', JSON.stringify({
+        chat_id: chatId,
+        text: 'ابعت طلبك من الموقع الأول. بعد الإرسال هتلاقي زر يفتح البوت، والصورة والكلام هيوصلوك هنا.'
+      }));
+      return new Response('ok');
+    }
+    await sendOfferPhoto(env, chatId, order.photo, order.caption);
+    await env.APP_DATA.delete(key);
+  } catch {
+    await telegram(env.TELEGRAM_BOT_TOKEN, 'sendMessage', JSON.stringify({
+      chat_id: chatId,
+      text: 'الصورة ما اتبعتتش. ارجع للموقع وابعت الطلب تاني.'
+    })).catch(() => {});
+  }
+  return new Response('ok');
 }
 
 async function handleSubscription(request, env) {
@@ -384,6 +474,7 @@ export default {
 
     const { pathname } = new URL(request.url);
     if (pathname === '/api/telegram/order') return handleTelegramOrder(request, env);
+    if (pathname === '/api/telegram/webhook') return handleTelegramWebhook(request, env);
     if (pathname === '/api/public/config' && request.method === 'GET') {
       try {
         const config = await loadConfig(env);
