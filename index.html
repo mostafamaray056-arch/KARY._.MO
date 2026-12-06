@@ -131,6 +131,11 @@
   .ad-image-preview img{display:block;width:min(100%,900px);height:auto;margin:0 auto;border:1px solid rgba(245,197,66,.55);border-radius:12px;box-shadow:0 8px 26px rgba(0,0,0,.35)}
   .receipt-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
   .receipt-links .bot-contact{margin-top:0}
+  .offer-modal{position:fixed;inset:0;z-index:10000;overflow:auto;background:rgba(4,10,28,.97);padding:16px 14px 32px}
+  .offer-modal-card{width:min(920px,100%);margin:0 auto}
+  .offer-modal h2{margin:4px 0 10px;color:#ffe9a8;text-align:center;font-size:clamp(24px,4vw,34px)}
+  .offer-modal img{display:block;width:100%;height:auto;border:2px solid #ffe49a;border-radius:16px;box-shadow:0 12px 32px rgba(0,0,0,.45)}
+  .offer-modal .summary{margin-top:14px}
   .action-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px}
   .back-btn{background:rgba(255,255,255,.04);color:#f3e9ff;border:1px solid rgba(255,255,255,.08)}
   .next-btn{background:linear-gradient(135deg,#3fa9ff,#2a7ae4);color:#fff;box-shadow:0 0 18px rgba(63,169,255,.35)}
@@ -2235,15 +2240,20 @@
     ].join('\n');
   }
 
-  function showCustomerReceipt(photo, caption) {
+  function closeOfferModal() {
+    document.getElementById('offerModal')?.remove();
+    document.body.style.overflow = '';
+  }
+
+  function showCustomerReceipt(photo, caption, statusText) {
     const phoneLinks = storeContactPhones().map((phone) => {
       const digits = phone.replace(/[^\d]/g, '');
       return `<a class="bot-contact" href="https://wa.me/${digits}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">${escapeHTML(phone)}</bdi></a>`;
     }).join('');
-    leadCard.innerHTML = `
-      <div class="lead-ask">تم استلام طلبك ✅</div>
+    const receiptHtml = `
+      <h2>صورة عرضك</h2>
       <p class="lead-note">دي صورة طلبك والكلام بتاعك أنت بس. مش هتشوف طلبات حد تاني.</p>
-      ${photo ? '<div class="ad-image-preview"><p>صورة العرض</p><img alt="صورة عرض القلعة"></div>' : '<p class="lead-note">الصورة ما تجهزتتش، لكن الطلب اتسجل.</p>'}
+      ${photo ? '<img alt="صورة عرض القلعة">' : '<p class="lead-note">الصورة ما تجهزتتش.</p>'}
       <div class="summary">
         <div class="summary-item"><strong>عرض قلعة</strong></div>
         <div class="summary-item"><strong>رقم العرض:</strong> ${escapeHTML(answers.offerNumber || '—')}</div>
@@ -2255,24 +2265,29 @@
         ${photo ? '<button class="next-btn" type="button" data-save-image>حفظ الصورة</button>' : '<div></div>'}
         <button class="back-btn" type="button" data-copy-caption>نسخ الرسالة</button>
       </div>
-      <p class="lead-note" data-receipt-status>${photo ? 'لو الحفظ ما اشتغلش، اضغط مطول على الصورة واحفظها من الموبايل.' : ''}</p>
-      <button class="small-btn" type="button" data-restart-lead>طلب جديد</button>
+      <p class="lead-note" data-receipt-status>${escapeHTML(statusText || '')}</p>
+      <button class="small-btn" type="button" data-close-offer>إغلاق</button>
     `;
-    if (photo) leadCard.querySelector('.ad-image-preview img').src = photo;
-    const status = leadCard.querySelector('[data-receipt-status]');
-    const saveButton = leadCard.querySelector('[data-save-image]');
-    if (saveButton) {
-      saveButton.addEventListener('click', () => {
-        const link = document.createElement('a');
-        link.href = photo;
-        link.download = `castle-offer-${answers.offerNumber || 'kary'}.jpg`;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        status.textContent = 'اتحفظت الصورة. لو ما نزلتش، اضغط مطول على الصورة واحفظها.';
-      });
-    }
-    leadCard.querySelector('[data-copy-caption]').addEventListener('click', async () => {
+    closeOfferModal();
+    const modal = document.createElement('div');
+    modal.id = 'offerModal';
+    modal.className = 'offer-modal';
+    modal.innerHTML = `<div class="offer-modal-card">${receiptHtml}</div>`;
+    document.body.appendChild(modal);
+    document.body.style.overflow = 'hidden';
+    modal.scrollTop = 0;
+    if (photo) modal.querySelector('img').src = photo;
+    const status = modal.querySelector('[data-receipt-status]');
+    modal.querySelector('[data-save-image]')?.addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.href = photo;
+      link.download = `castle-offer-${answers.offerNumber || 'kary'}.jpg`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      status.textContent = 'اتحفظت الصورة. لو ما نزلتش، اضغط مطول على الصورة واحفظها.';
+    });
+    modal.querySelector('[data-copy-caption]').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(caption);
         status.textContent = 'اتنسخت الرسالة.';
@@ -2289,8 +2304,18 @@
         status.textContent = copied ? 'اتنسخت الرسالة.' : 'انسخ الرسالة يدويًا من الشاشة.';
       }
     });
-    leadCard.querySelector('[data-restart-lead]').addEventListener('click', showLeadFlow);
-    leadCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    modal.querySelector('[data-close-offer]').addEventListener('click', closeOfferModal);
+    leadCard.innerHTML = `
+      <div class="lead-ask">صورة العرض ظهرت فوق الشاشة ✅</div>
+      <p class="lead-note">لو قفلت النافذة، اضغط الزر ده عشان ترجع الصورة.</p>
+      <button class="next-btn" type="button" data-reopen-offer>عرض الصورة تاني</button>
+      <button class="small-btn" type="button" data-restart-lead>طلب جديد</button>
+    `;
+    leadCard.querySelector('[data-reopen-offer]').addEventListener('click', () => showCustomerReceipt(photo, caption, status.textContent));
+    leadCard.querySelector('[data-restart-lead]').addEventListener('click', () => {
+      closeOfferModal();
+      showLeadFlow();
+    });
   }
 
   async function sendLeadToTelegram(button, status) {
@@ -2305,6 +2330,7 @@
         photo = await buildLeadPhoto();
         payload.photo = photo;
         payload.message = caption;
+        showCustomerReceipt(photo, caption, 'صورة عرضك ظهرت. جاري إرسالها...');
       } catch {
         // إذا فشل رسم الصورة يتم إرسال البيانات نصًا حتى لا يضيع الطلب
       }
@@ -2315,11 +2341,19 @@
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'تعذر إرسال الطلب.');
-      showCustomerReceipt(photo, caption);
+      const sentStatus = document.querySelector('#offerModal [data-receipt-status]');
+      if (sentStatus) sentStatus.textContent = 'وصلت الصورة والكلام. لو الحفظ ما اشتغلش، اضغط مطول على الصورة.';
+      else showCustomerReceipt(photo, caption, 'وصلت الصورة والكلام.');
     } catch (error) {
-      button.disabled = false;
-      button.textContent = 'إرسال البيانات إلى تيليجرام';
-      status.textContent = error.message || 'تعذر الاتصال بالسيرفر. حاول مرة أخرى.';
+      const message = error.message || 'تعذر الاتصال بالسيرفر. حاول مرة أخرى.';
+      const sentStatus = document.querySelector('#offerModal [data-receipt-status]');
+      if (sentStatus) {
+        sentStatus.textContent = `الصورة ظهرت، لكن الإرسال لتعذر: ${message}`;
+      } else if (button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'إرسال البيانات إلى تيليجرام';
+        status.textContent = message;
+      }
     }
   }
 
