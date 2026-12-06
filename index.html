@@ -129,6 +129,8 @@
   .ad-image-preview{margin:18px 0;padding:14px;border:1px solid rgba(245,197,66,.24);border-radius:14px;background:rgba(31,19,50,.5)}
   .ad-image-preview p{margin-bottom:12px;color:var(--gold2);font-weight:700;text-align:center}
   .ad-image-preview img{display:block;width:min(100%,900px);height:auto;margin:0 auto;border:1px solid rgba(245,197,66,.55);border-radius:12px;box-shadow:0 8px 26px rgba(0,0,0,.35)}
+  .receipt-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .receipt-links .bot-contact{margin-top:0}
   .action-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px}
   .back-btn{background:rgba(255,255,255,.04);color:#f3e9ff;border:1px solid rgba(255,255,255,.08)}
   .next-btn{background:linear-gradient(135deg,#3fa9ff,#2a7ae4);color:#fff;box-shadow:0 0 18px rgba(63,169,255,.35)}
@@ -2211,28 +2213,98 @@
     }
   })();
 
+  function storeContactPhones() {
+    return (STORE_PHONES.length ? STORE_PHONES : [`+${WHATSAPP_PHONE}`])
+      .slice(0, 2)
+      .map((phone) => String(phone).replace(/\s+/g, ''));
+  }
+
+  function buildCustomerCaption() {
+    const ltr = (value) => `\u200E${value}`;
+    return [
+      '🏰 عرض قلعة',
+      `🔢 رقم العرض: ${answers.offerNumber || '—'}`,
+      '━━━━━━━━━━━━',
+      '📱 واتساب البائع:',
+      ltr(answers.whatsapp || '—'),
+      '━━━━━━━━━━━━',
+      '💬 تواصل مع كارينا أو محمد على واتساب:',
+      ...storeContactPhones().map(ltr),
+      '━━━━━━━━━━━━',
+      '🎥 متنساش تصور فيديو'
+    ].join('\n');
+  }
+
+  function showCustomerReceipt(photo, caption) {
+    const phoneLinks = storeContactPhones().map((phone) => {
+      const digits = phone.replace(/[^\d]/g, '');
+      return `<a class="bot-contact" href="https://wa.me/${digits}" target="_blank" rel="noopener noreferrer"><bdi dir="ltr">${escapeHTML(phone)}</bdi></a>`;
+    }).join('');
+    leadCard.innerHTML = `
+      <div class="lead-ask">تم استلام طلبك ✅</div>
+      <p class="lead-note">دي صورة طلبك والكلام بتاعك أنت بس. مش هتشوف طلبات حد تاني.</p>
+      ${photo ? '<div class="ad-image-preview"><p>صورة العرض</p><img alt="صورة عرض القلعة"></div>' : '<p class="lead-note">الصورة ما تجهزتتش، لكن الطلب اتسجل.</p>'}
+      <div class="summary">
+        <div class="summary-item"><strong>عرض قلعة</strong></div>
+        <div class="summary-item"><strong>رقم العرض:</strong> ${escapeHTML(answers.offerNumber || '—')}</div>
+        <div class="summary-item"><strong>واتساب البائع:</strong> <bdi dir="ltr">${escapeHTML(answers.whatsapp || '—')}</bdi></div>
+        <div class="summary-item"><strong>تواصل مع كارينا أو محمد:</strong><div class="receipt-links">${phoneLinks}</div></div>
+        <div class="summary-item"><strong>متتنساش تصور فيديو</strong></div>
+      </div>
+      <div class="action-row">
+        ${photo ? '<button class="next-btn" type="button" data-save-image>حفظ الصورة</button>' : '<div></div>'}
+        <button class="back-btn" type="button" data-copy-caption>نسخ الرسالة</button>
+      </div>
+      <p class="lead-note" data-receipt-status>${photo ? 'لو الحفظ ما اشتغلش، اضغط مطول على الصورة واحفظها من الموبايل.' : ''}</p>
+      <button class="small-btn" type="button" data-restart-lead>طلب جديد</button>
+    `;
+    if (photo) leadCard.querySelector('.ad-image-preview img').src = photo;
+    const status = leadCard.querySelector('[data-receipt-status]');
+    const saveButton = leadCard.querySelector('[data-save-image]');
+    if (saveButton) {
+      saveButton.addEventListener('click', () => {
+        const link = document.createElement('a');
+        link.href = photo;
+        link.download = `castle-offer-${answers.offerNumber || 'kary'}.jpg`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        status.textContent = 'اتحفظت الصورة. لو ما نزلتش، اضغط مطول على الصورة واحفظها.';
+      });
+    }
+    leadCard.querySelector('[data-copy-caption]').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(caption);
+        status.textContent = 'اتنسخت الرسالة.';
+      } catch {
+        const box = document.createElement('textarea');
+        box.value = caption;
+        box.setAttribute('readonly', '');
+        box.style.position = 'fixed';
+        box.style.opacity = '0';
+        document.body.appendChild(box);
+        box.select();
+        const copied = document.execCommand('copy');
+        box.remove();
+        status.textContent = copied ? 'اتنسخت الرسالة.' : 'انسخ الرسالة يدويًا من الشاشة.';
+      }
+    });
+    leadCard.querySelector('[data-restart-lead]').addEventListener('click', showLeadFlow);
+    leadCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   async function sendLeadToTelegram(button, status) {
     button.disabled = true;
     button.textContent = 'جاري الإرسال...';
     status.textContent = 'جاري تجهيز الصورة وإرسالها إلى تيليجرام...';
+    let photo = '';
+    const caption = buildCustomerCaption();
     try {
       const payload = { message: buildTelegramLeadMessage() };
       try {
-        payload.photo = await buildLeadPhoto();
-        const ltr = (value) => `\u200E${value}`;
-        const storeLines = STORE_PHONES.length ? STORE_PHONES : [`+${WHATSAPP_PHONE}`];
-        payload.message = [
-          '🏰 عرض قلعة',
-          `🔢 رقم العرض: ${answers.offerNumber || '—'}`,
-          '━━━━━━━━━━━━',
-          '📱 واتساب البائع:',
-          ltr(answers.whatsapp || '—'),
-          '━━━━━━━━━━━━',
-          '💬 تواصل مع كارينا أو محمد على واتساب:',
-          ...storeLines.slice(0, 2).map((phone) => ltr(phone.replace(/\s+/g, ''))),
-          '━━━━━━━━━━━━',
-          '🎥 متنساش تصور فيديو'
-        ].join('\n');
+        photo = await buildLeadPhoto();
+        payload.photo = photo;
+        payload.message = caption;
       } catch {
         // إذا فشل رسم الصورة يتم إرسال البيانات نصًا حتى لا يضيع الطلب
       }
@@ -2243,8 +2315,7 @@
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'تعذر إرسال الطلب.');
-      button.textContent = 'تم إرسال البيانات ✓';
-      status.textContent = 'وصلت بيانات الفورم بنجاح إلى تيليجرام.';
+      showCustomerReceipt(photo, caption);
     } catch (error) {
       button.disabled = false;
       button.textContent = 'إرسال البيانات إلى تيليجرام';
