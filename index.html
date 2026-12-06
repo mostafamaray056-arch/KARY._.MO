@@ -617,6 +617,13 @@
   .next-btn{font-size:20px;font-weight:900;background:linear-gradient(135deg,#2f6fe0,#1a46a8);color:#fff;border:1px solid #ffe49a}
   .summary{font-size:19px;color:#fff6dc}
   .summary strong{color:#ffdc76}
+  .summary .legion-hero,
+  .summary .legion-hero strong,
+  .summary .legion-hero span{color:#111;font-size:20px;font-weight:900}
+  .hero-red-hint{background:#fff3c4;color:#111;border:2px solid #111;border-radius:10px;padding:10px 12px;font-size:18px;font-weight:900}
+  .hero-match-box,
+  .hero-match-box strong,
+  .hero-match-box .lead-note{color:#111;font-weight:900}
   .lead-note{color:#e3ecff;font-size:17px}
   .ad-image-preview{background:rgba(8,16,38,.7)}
   .bot-plan strong{color:#10224d;font-size:20px}
@@ -799,6 +806,39 @@
     .replace(/ة/g, 'ه')
     .replace(/\s+/g, ' ');
   const heroPortraitByName = new Map(Object.entries(heroPortraits).map(([name, file]) => [normalizeHeroName(name), file]));
+  const heroEditDistance = (left, right) => {
+    const rows = Array.from({ length: left.length + 1 }, (_, index) => [index]);
+    for (let column = 1; column <= right.length; column += 1) rows[0][column] = column;
+    for (let row = 1; row <= left.length; row += 1) {
+      for (let column = 1; column <= right.length; column += 1) {
+        rows[row][column] = left[row - 1] === right[column - 1]
+          ? rows[row - 1][column - 1]
+          : 1 + Math.min(rows[row - 1][column], rows[row][column - 1], rows[row - 1][column - 1]);
+      }
+    }
+    return rows[left.length][right.length];
+  };
+  const closestHeroMatch = (input) => {
+    const query = normalizeHeroName(input);
+    if (query.length < 2) return null;
+    let best = null;
+    Object.keys(heroPortraits).forEach((name) => {
+      const normalized = normalizeHeroName(name);
+      let score = 0;
+      if (normalized === query) score = 1000;
+      else if (normalized.startsWith(query)) score = 700 - (normalized.length - query.length);
+      else if (query.startsWith(normalized) && normalized.length >= 3) score = 650;
+      else if (normalized.includes(query)) score = 520 - (normalized.length - query.length);
+      else if (query.includes(normalized) && normalized.length >= 3) score = 500;
+      else {
+        const distance = heroEditDistance(query, normalized);
+        const limit = query.length <= 4 ? 1 : query.length <= 7 ? 2 : 3;
+        if (distance <= limit) score = 420 - distance * 25;
+      }
+      if (!best || score > best.score) best = { name, score };
+    });
+    return best && best.score >= 390 ? best : null;
+  };
   const questions = [
     { key: 'whatsapp', text: 'العرض 🦆', type: 'tel', placeholder: 'رقم واتساب بكود الدولة، مثال: +201012345678' },
     { key: 'links', text: 'اختار الروابط 🔗', type: 'multiselect', options: ['IGG', 'Google', 'Facebook', 'iPhone', 'Game Center', 'Device Binding'] },
@@ -823,6 +863,7 @@
   const leadCard = document.getElementById('leadCard');
   let currentStep = 0;
   let answers = {};
+  let redHilalHintShown = false;
   const defaultBotWelcomeText = '👋 منوّر يمزرعة متجر KAREY...MO 🌱💚\n✨ متنساش تدخل جروب التليجرام عشان يوصلك كل جديد!\n🤖 استمتع بالبوت، ونتمنالك تجربة ممتعة! 😊';
   let botWelcomeText = defaultBotWelcomeText;
   let publicConfigError = '';
@@ -919,7 +960,7 @@
       name: String(entry.name).trim(),
       normal: Number(entry.normal || 0),
       red: canShowRedHilal() ? Number(entry.red || 0) : 0,
-      portrait: heroPortraitByName.get(normalizeHeroName(entry.name)),
+      portrait: heroPortraitByName.get(normalizeHeroName(entry.name)) || heroPortraits[closestHeroMatch(entry.name)?.name],
       primary
     });
     const named = (key) => (answers[`heroes_${key}`]?.entries || []).filter((entry) => String(entry.name || '').trim());
@@ -1254,10 +1295,16 @@
     ctx.restore();
   }
 
+  function formatEquipmentAd() {
+    const items = (answers.equipment || []).filter((item) => item.color && item.count !== '' && item.count !== undefined);
+    if (!items.length) return '—';
+    return items.map((item) => `${item.color} × ${item.count}`).join('، ');
+  }
+
   function adAnswer(key) {
     const q = questions.find((item) => item.key === key);
     if (!q || answers[key] === undefined || answers[key] === '') return '—';
-    if (q.type === 'equipment') return (answers[key] || []).map((item) => `${item.color} ${item.count} قطعة`).join('، ') || '—';
+    if (q.type === 'equipment') return formatEquipmentAd();
     if (q.type === 'multiselect') return (answers[key] || []).join('، ') || '—';
     if (key === 'reset' || key === 'power') return formatAbbreviated(answers[key]);
     return formatAnswer(q);
@@ -1486,7 +1533,7 @@
       ['الاحتياط', 'reserve'],
       ['الأختام', 'seals'],
       ['الذهب', 'gold'],
-      ['الأوسمة', 'medals'],
+      ['العتاد', 'equipment'],
       ['الإشعال', 'ignition']
     ];
     detailRows.forEach(([label, key], index) => {
@@ -1630,28 +1677,24 @@
       drawReferenceText(phone, 585, 253 + index * 29, 215, 21, '#fff3c9', 900, 'center', 'ltr');
     });
     const descriptionRows = [
-      ['رقم العرض', answers.offerNumber || '—', 'ltr'],
-      ['مستوى القلعة', adAnswer('castle'), 'ltr'],
-      ['عدد الشارات', adAnswer('seals'), 'ltr']
+      ['رقم العرض', answers.offerNumber || '—', 'ltr', 30],
+      ['مستوى القلعة', adAnswer('castle'), 'ltr', 30],
+      ['عدد الشارات', adAnswer('seals'), 'ltr', 22]
     ];
-    descriptionRows.forEach(([label, value, direction], index) => {
-      const y = 426 + index * 46;
+    descriptionRows.forEach(([label, value, direction, valueSize], index) => {
+      const y = 418 + index * 50;
       if (index) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(111, 66, 34, .25)';
+        ctx.strokeStyle = 'rgba(17, 17, 17, .28)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(478, y - 15);
-        ctx.lineTo(720, y - 15);
+        ctx.moveTo(478, y - 18);
+        ctx.lineTo(720, y - 18);
         ctx.stroke();
         ctx.restore();
       }
-      ctx.save();
-      ctx.shadowColor = 'rgba(255, 247, 220, .9)';
-      ctx.shadowBlur = 3;
-      drawReferenceText(label, 730, y, 105, 19, '#351b10', 900, 'right');
-      drawReferenceText(value, 475, y, 150, 19, '#351b10', 900, 'left', direction);
-      ctx.restore();
+      drawReferenceText(label, 730, y, 118, 18, '#111', 900, 'right');
+      drawReferenceText(value, 468, y, 160, valueSize, '#111', 900, 'left', direction);
     });
 
     const referenceRows = [
@@ -1661,11 +1704,12 @@
       ['الاحتياط', 'reserve'],
       ['الأختام', 'seals'],
       ['الذهب', 'gold'],
-      ['الأوسمة', 'medals'],
+      ['العتاد', 'equipment'],
       ['الإشعال', 'ignition']
     ];
     referenceRows.forEach(([label, key], index) => {
-      drawReferenceText(`${label}: ${adAnswer(key)}`, 730, 574 + index * 49, 246, 23, '#fff0c9', 900, 'right');
+      const value = key === 'equipment' ? formatEquipmentAd() : adAnswer(key);
+      drawReferenceText(`${label}: ${value}`, 730, 574 + index * 49, 246, 23, '#fff0c9', 900, 'right');
     });
 
     ctx.save();
@@ -1691,7 +1735,7 @@
     ctx.stroke();
     ctx.restore();
     drawReferenceText(`الحقيبة والموارد: ${adAnswer('bag')} / ${adAnswer('resources')}`, 590, 1067, 270, 20, '#fff4d8', 900);
-    drawReferenceText(`رقم العرض: ${answers.offerNumber || '—'}`, 590, 1092, 260, 20, '#ffe08a', 900);
+    drawReferenceText(`رقم العرض: ${answers.offerNumber || '—'}`, 590, 1092, 260, 26, '#fff6c8', 900);
 
     const referenceMainHeroes = mainHeroes;
     const referenceExtraHeroes = extraHeroes;
@@ -2076,7 +2120,7 @@
     const pairs = [
       [`الأختام: ${adAnswer('seals')}`, `القنابل: ${adAnswer('bombs')}`],
       [`الحقيبة: ${adAnswer('bag')}`, `الذهب: ${adAnswer('gold')}`],
-      [`أوسمة: ${adAnswer('medals')}`, `الزرع: ${adAnswer('farming')}`],
+      [`عتاد: ${formatEquipmentAd()}`, `الزرع: ${adAnswer('farming')}`],
       [`التصفير: ${adAnswer('reset')}`, `التعويض: ${adAnswer('power')}`]
     ];
     let cy = panelTop + titleH + 22;
@@ -2386,7 +2430,16 @@
       let details;
       if (isExtra) {
         nameField = `<input class="input hero-name" type="text" list="heroSuggestions" maxlength="40" data-hero-field="name" value="${escapeHTML(entry.name ?? '')}" placeholder="اكتب اسم البطل" aria-label="اسم البطل">`;
-        details = moonFields(entry);
+        const match = closestHeroMatch(entry.name);
+        const primaryMatch = match && primaryAdHeroNames.includes(match.name);
+        details = `
+          <div class="hero-match-box" data-hero-match>
+            ${match ? `<div class="hero-info">
+              <img class="hero-portrait" src="hero-portraits/${escapeHTML(heroPortraits[match.name])}" alt="صورة البطل ${escapeHTML(match.name)}">
+              <p class="lead-note">${primaryMatch ? 'البطل ده من أبطال القلعة، اختاره من الخطوة الأولى:' : 'البطل المقصود:'} <strong>${escapeHTML(match.name)}</strong></p>
+            </div>` : '<p class="lead-note">اكتب الاسم، وهتظهر صورة أقرب بطل عشان تتأكد إنه هو المقصود.</p>'}
+          </div>
+          ${moonFields(entry)}`;
       } else {
         const options = heroRosters.main.map((name) => {
           const selectedElsewhere = state.entries.some((other, otherIndex) => otherIndex !== index && other.name === name);
@@ -2413,9 +2466,13 @@
     const isNone = state.none;
     const noneLabel = isExtra ? 'لا يوجد أبطال إضافيين' : 'لا يوجد أبطال من هذه القائمة';
     const note = isExtra
-      ? 'اكتب اسم أي بطل إضافي (حتى 6 في الإعلان). لو اخترت أكتر من 5 أبطال قلعة فالزيادة بتنزل هنا تلقائيًا.'
+      ? 'اكتب اسم أي بطل إضافي (حتى 6 في الإعلان). لو الاسم فيه غلطة، هنقرّبه لأقرب بطل ونطلع صورته.'
       : 'أول 5 أبطال بيظهروا في «أبطال القلعة» في الإعلان، ولو اخترت 6 أو 7 فالباقي بينزل مع الأبطال الإضافيين.';
+    const redHint = !isExtra
+      ? '<p class="lead-note hero-red-hint">مهم: اختَر الهلال الأحمر لكل بطل، مش الأصفر بس. الهلال الأحمر يظهر من مستوى قلعة 31.</p>'
+      : '';
     return `<div class="field-wrap">
+      ${redHint}
       ${isExtra ? `<datalist id="heroSuggestions">${heroSuggestions.map((name) => `<option value="${escapeHTML(name)}"></option>`).join('')}</datalist>` : ''}
       ${entries}
       <div class="hero-actions">
@@ -2454,6 +2511,7 @@
     leadPanel.querySelector('.lead-title').textContent = 'بيع وشراء القلاع';
     currentStep = 0;
     answers = {};
+    redHilalHintShown = false;
     renderCurrentStep();
     leadPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -2593,6 +2651,13 @@
 
     if (q.type === 'heroes') {
       content += renderHeroQuestion(q);
+      if (q.category.key === 'main' && !redHilalHintShown) {
+        redHilalHintShown = true;
+        const redMessage = canShowRedHilal()
+          ? 'تنبيه: وأنت بتختار الفيلق، حدّد الهلال الأحمر لكل بطل لو عنده هلال أحمر.'
+          : 'تنبيه: الهلال الأحمر بيتسجل من مستوى قلعة 31. لو قلعتك 31 أو أعلى، ارجع لخطوة مستوى القلعة الأول.';
+        setTimeout(() => alert(redMessage), 40);
+      }
     } else if (q.type === 'equipment') {
       content += renderEquipment(q);
     } else if (q.type === 'multiselect') {
@@ -2650,11 +2715,35 @@
         entries[index] = entry;
         answers[q.key] = { none: false, entries };
       };
+      const paintHeroMatch = (row) => {
+        const box = row.querySelector('[data-hero-match]');
+        const nameInput = row.querySelector('[data-hero-field="name"]');
+        if (!box || !nameInput) return;
+        const match = closestHeroMatch(nameInput.value);
+        if (!match) {
+          box.innerHTML = '<p class="lead-note">لسه مفيش بطل قريب. كمّل كتابة الاسم.</p>';
+          return;
+        }
+        const primaryMatch = primaryAdHeroNames.includes(match.name);
+        box.innerHTML = `<div class="hero-info">
+          <img class="hero-portrait" src="hero-portraits/${escapeHTML(heroPortraits[match.name])}" alt="صورة البطل ${escapeHTML(match.name)}">
+          <p class="lead-note">${primaryMatch ? 'البطل ده من أبطال القلعة، اختاره من الخطوة الأولى:' : 'البطل المقصود:'} <strong>${escapeHTML(match.name)}</strong></p>
+        </div>`;
+      };
       leadCard.querySelectorAll('.hero-entry [data-hero-field]').forEach((input) => {
-        input.addEventListener('input', () => saveHeroEntry(input.closest('.hero-entry')));
+        input.addEventListener('input', () => {
+          const row = input.closest('.hero-entry');
+          saveHeroEntry(row);
+          if (q.category.key === 'extra' && input.dataset.heroField === 'name') paintHeroMatch(row);
+        });
         input.addEventListener('change', () => {
-          saveHeroEntry(input.closest('.hero-entry'));
-          if (input.tagName === 'SELECT') renderCurrentStep();
+          const row = input.closest('.hero-entry');
+          if (q.category.key === 'extra' && input.dataset.heroField === 'name') {
+            const match = closestHeroMatch(input.value);
+            if (match) input.value = match.name;
+          }
+          saveHeroEntry(row);
+          if (input.tagName === 'SELECT' || input.dataset.heroField === 'name') renderCurrentStep();
         });
       });
       leadCard.querySelector('[data-add-hero]').addEventListener('click', () => {
@@ -2749,15 +2838,27 @@
         alert(isExtraStep ? 'اكتب اسم البطل أو احذف الخانة الفاضية.' : 'اختار بطلًا من القائمة أو احذف الخانة الفاضية.');
         return;
       }
-      if (new Set(selectedNames.map(normalizeHeroName)).size !== selectedNames.length) {
+      if (isExtraStep) {
+        for (const entry of state.entries) {
+          const typed = String(entry.name || '').trim();
+          const match = closestHeroMatch(typed);
+          if (!match) {
+            alert(`مش لاقي بطل قريب من «${typed}». اكتب الاسم أوضح عشان تطلع صورته.`);
+            return;
+          }
+          entry.name = match.name;
+        }
+      }
+      const confirmedNames = state.entries.map((entry) => String(entry.name || '').trim());
+      if (new Set(confirmedNames.map(normalizeHeroName)).size !== confirmedNames.length) {
         alert(isExtraStep ? 'اكتب كل بطل مرة واحدة فقط.' : 'اختار كل بطل مرة واحدة فقط.');
         return;
       }
-      if (isExtraStep && selectedNames.some((name) => primaryAdHeroNames.some((main) => normalizeHeroName(main) === normalizeHeroName(name)))) {
+      if (isExtraStep && confirmedNames.some((name) => primaryAdHeroNames.some((main) => normalizeHeroName(main) === normalizeHeroName(name)))) {
         alert('الأبطال الأساسيون (صلاح الدين وبرقوق وقطز ومحمد الثاني وعمر المختار وكافور الإخشيدي ومالك بن الريب) اختارهم من الخطوة الأولى.');
         return;
       }
-      if (!isExtraStep && selectedNames.some((name) => !heroRosters.main.includes(name))) {
+      if (!isExtraStep && confirmedNames.some((name) => !heroRosters.main.includes(name))) {
         alert('اختار بطلًا من القائمة.');
         return;
       }
