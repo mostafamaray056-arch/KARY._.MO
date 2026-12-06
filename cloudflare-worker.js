@@ -3,6 +3,7 @@
 // Bind a Cloudflare KV namespace named APP_DATA for saved settings and requests.
 
 const CUSTOMER_BOT_USERNAME = 'Karey3_bot';
+const CUSTOMER_FORM_URL = 'https://mostafamaray056-arch.github.io/KARY._.MO/?v=botapp2';
 const MAX_PHOTO_BYTES = 1_400_000;
 const MAX_MESSAGE = 3500;
 const MAX_CONFIG_BYTES = 40_000;
@@ -56,16 +57,29 @@ async function ensureCustomerWebhook(env, request) {
   if (webhookReady) return webhookReady;
   const secret = await webhookSecret(env.TELEGRAM_BOT_TOKEN);
   const url = `${new URL(request.url).origin}/api/telegram/webhook`;
-  webhookReady = fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      url,
-      secret_token: secret,
-      allowed_updates: ['message'],
-      drop_pending_updates: false
+  webhookReady = Promise.all([
+    fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setWebhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url,
+        secret_token: secret,
+        allowed_updates: ['message'],
+        drop_pending_updates: false
+      })
+    }),
+    fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/setChatMenuButton`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        menu_button: {
+          type: 'web_app',
+          text: 'بيع قلعة',
+          web_app: { url: CUSTOMER_FORM_URL }
+        }
+      })
     })
-  }).then(async (response) => {
+  ]).then(async ([response]) => {
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.ok) webhookReady = null;
     return Boolean(data.ok);
@@ -284,8 +298,19 @@ async function handleTelegramOrder(request, env) {
     return json(env, 502, { error: error.message });
   }
 
+  let deliveredToCustomer = false;
+  const customer = await verifyTelegramUser(request.headers.get('X-Telegram-Init-Data'), env.TELEGRAM_BOT_TOKEN);
+  if (customer) {
+    try {
+      await sendOfferPhoto(env, customer.id, body.photo, message);
+      deliveredToCustomer = true;
+    } catch {
+      deliveredToCustomer = false;
+    }
+  }
+
   let customerBotUrl = '';
-  if (env.APP_DATA) {
+  if (!deliveredToCustomer && env.APP_DATA) {
     const token = toHex(crypto.getRandomValues(new Uint8Array(16)));
     await env.APP_DATA.put(`customer-order:${token}`, JSON.stringify({
       photo: body.photo,
@@ -294,7 +319,20 @@ async function handleTelegramOrder(request, env) {
     customerBotUrl = `https://t.me/${CUSTOMER_BOT_USERNAME}?start=${token}`;
     await ensureCustomerWebhook(env, request);
   }
-  return json(env, 200, { ok: true, customerBotUrl });
+  return json(env, 200, { ok: true, customerBotUrl, deliveredToCustomer });
+}
+
+async function sendCustomerForm(env, chatId) {
+  await telegram(env.TELEGRAM_BOT_TOKEN, 'sendMessage', JSON.stringify({
+    chat_id: chatId,
+    text: 'اضغط الزر واملأ بيانات القلعة. لما تخلّص، الصورة والكلام هيوصلوك هنا في الشات.',
+    reply_markup: {
+      inline_keyboard: [[{
+        text: 'املأ بيانات القلعة',
+        web_app: { url: CUSTOMER_FORM_URL }
+      }]]
+    }
+  }));
 }
 
 async function handleTelegramWebhook(request, env) {
@@ -322,10 +360,8 @@ async function handleTelegramWebhook(request, env) {
   const order = key && env.APP_DATA ? await env.APP_DATA.get(key, 'json') : null;
   try {
     if (!order) {
-      await telegram(env.TELEGRAM_BOT_TOKEN, 'sendMessage', JSON.stringify({
-        chat_id: chatId,
-        text: 'ابعت طلبك من الموقع الأول. بعد الإرسال هتلاقي زر يفتح البوت، والصورة والكلام هيوصلوك هنا.'
-      }));
+      await ensureCustomerWebhook(env, request);
+      await sendCustomerForm(env, chatId);
       return new Response('ok');
     }
     await sendOfferPhoto(env, chatId, order.photo, order.caption);
@@ -475,6 +511,10 @@ export default {
     const { pathname } = new URL(request.url);
     if (pathname === '/api/telegram/order') return handleTelegramOrder(request, env);
     if (pathname === '/api/telegram/webhook') return handleTelegramWebhook(request, env);
+    if (pathname === '/api/telegram/setup') {
+      const ready = await ensureCustomerWebhook(env, request).catch(() => false);
+      return json(env, ready ? 200 : 502, { ok: Boolean(ready) });
+    }
     if (pathname === '/api/public/config' && request.method === 'GET') {
       try {
         const config = await loadConfig(env);

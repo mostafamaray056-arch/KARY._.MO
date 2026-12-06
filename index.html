@@ -2338,15 +2338,19 @@
       } catch {
         // إذا فشل رسم الصورة يتم إرسال البيانات نصًا حتى لا يضيع الطلب
       }
+      const headers = { 'Content-Type': 'application/json' };
+      if (window.Telegram?.WebApp?.initData) headers['X-Telegram-Init-Data'] = window.Telegram.WebApp.initData;
       const response = await fetch(API_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload)
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || 'تعذر إرسال الطلب.');
       lastCustomerBotUrl = typeof result.customerBotUrl === 'string' ? result.customerBotUrl : '';
-      const sentText = lastCustomerBotUrl
+      const sentText = result.deliveredToCustomer
+        ? 'اتبعتت الصورة والكلام في شات البوت. ارجع للشات تشوفهم.'
+        : lastCustomerBotUrl
         ? 'اضغط «افتح البوت» وبعدين Start. الصورة والكلام هيوصلوك رسالة من البوت.'
         : 'وصلت الصورة للأدمن. لو الحفظ ما اشتغلش، اضغط مطول على الصورة.';
       if (document.getElementById('offerModal')) showCustomerReceipt(photo, caption, sentText);
@@ -2839,6 +2843,7 @@
   const tg = window.Telegram && window.Telegram.WebApp;
   if (tg && tg.initData) { tg.ready(); tg.expand(); }
   const publicConfigPromise = loadPublicConfig();
+  if (tg?.initData) void publicConfigPromise.then(showLeadFlow);
 
   async function initializeAdminEntry() {
     if (!tg?.initData) return;
