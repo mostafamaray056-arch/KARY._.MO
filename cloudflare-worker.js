@@ -292,22 +292,17 @@ async function handleTelegramOrder(request, env) {
 
   if (!PHOTO_DATA_URL.test(body?.photo || '')) return json(env, 400, { error: 'صورة الإعلان غير صالحة. أعد المحاولة.' });
 
+  const customer = await verifyTelegramUser(request.headers.get('X-Telegram-Init-Data'), env.TELEGRAM_BOT_TOKEN);
+  const adminSend = sendOfferPhoto(env, env.TELEGRAM_CHAT_ID, body.photo, message);
+  const customerSend = customer
+    ? sendOfferPhoto(env, customer.id, body.photo, message).then(() => true, () => false)
+    : Promise.resolve(false);
   try {
-    await sendOfferPhoto(env, env.TELEGRAM_CHAT_ID, body.photo, message);
+    await adminSend;
   } catch (error) {
     return json(env, 502, { error: error.message });
   }
-
-  let deliveredToCustomer = false;
-  const customer = await verifyTelegramUser(request.headers.get('X-Telegram-Init-Data'), env.TELEGRAM_BOT_TOKEN);
-  if (customer) {
-    try {
-      await sendOfferPhoto(env, customer.id, body.photo, message);
-      deliveredToCustomer = true;
-    } catch {
-      deliveredToCustomer = false;
-    }
-  }
+  const deliveredToCustomer = await customerSend;
 
   let customerBotUrl = '';
   if (!deliveredToCustomer && env.APP_DATA) {
