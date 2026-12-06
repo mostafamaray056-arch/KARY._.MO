@@ -950,9 +950,11 @@
   }
 
   function renderMoonRow(normalCount, redCount) {
-    return `<span class="moon-row" aria-label="${normalCount} هلال عادي و${redCount} هلال أحمر">${Array.from({ length: Math.max(5, normalCount + redCount) }, (_, i) => {
-      const color = i < normalCount ? 'normal' : i < normalCount + redCount ? 'red' : '';
-      return `<span class="moon ${color}">☾</span>`;
+    const normal = Math.max(0, Math.min(5, Number(normalCount) || 0));
+    const red = Math.max(0, Math.min(normal, Number(redCount) || 0));
+    return `<span class="moon-row" aria-label="${normal} هلال أصفر منها ${red} أحمر من اليمين">${Array.from({ length: normal }, (_, i) => {
+      const fromRight = normal - 1 - i;
+      return `<span class="moon ${fromRight < red ? 'red' : 'normal'}">☾</span>`;
     }).join('')}</span>`;
   }
 
@@ -1519,8 +1521,11 @@
       for (let index = 0; index < 5; index += 1) {
         const moonX = moonStart + index * moonGap;
         const moonY = bandY + moonBandHeight / 2;
-        const active = index < hero.normal + hero.red;
-        const color = !active ? 'rgba(255, 225, 160, .32)' : index >= hero.normal ? '#ff4a42' : '#ffd84e';
+        const normalMoons = Math.max(0, Math.min(5, Number(hero.normal) || 0));
+        const redMoons = Math.max(0, Math.min(normalMoons, Number(hero.red) || 0));
+        const fromRight = 4 - index;
+        const active = fromRight < normalMoons;
+        const color = !active ? 'rgba(255, 225, 160, .32)' : fromRight < redMoons ? '#ff4a42' : '#ffd84e';
         ctx.save();
         ctx.shadowColor = color;
         ctx.shadowBlur = active ? 7 : 0;
@@ -1577,8 +1582,11 @@
       for (let index = 0; index < 5; index += 1) {
         const moonX = moonStart + index * moonGap;
         const moonY = bandY + (moonBandHeight - 2) / 2;
-        const active = index < hero.normal + hero.red;
-        const color = !active ? 'rgba(255, 225, 160, .32)' : index >= hero.normal ? '#ff4a42' : '#ffd84e';
+        const normalMoons = Math.max(0, Math.min(5, Number(hero.normal) || 0));
+        const redMoons = Math.max(0, Math.min(normalMoons, Number(hero.red) || 0));
+        const fromRight = 4 - index;
+        const active = fromRight < normalMoons;
+        const color = !active ? 'rgba(255, 225, 160, .32)' : fromRight < redMoons ? '#ff4a42' : '#ffd84e';
         ctx.save();
         ctx.shadowColor = color;
         ctx.shadowBlur = active ? 7 : 0;
@@ -1858,7 +1866,9 @@
       ctx.save();
       ctx.textBaseline = 'middle';
       const moonR = 8, moonGap = 17;
-      const moons = [...Array(hero.normal).fill('#ffcf3d'), ...Array(hero.red).fill('#ff3b3b')];
+      const normalMoons = Math.max(0, Math.min(5, Number(hero.normal) || 0));
+      const redMoons = Math.max(0, Math.min(normalMoons, Number(hero.red) || 0));
+      const moons = [...Array(redMoons).fill('#ff3b3b'), ...Array(normalMoons - redMoons).fill('#ffcf3d')];
       const moonsW = moons.length * moonGap;
       ctx.fillStyle = '#fff1c9';
       const ny = ty + frameH + 26;
